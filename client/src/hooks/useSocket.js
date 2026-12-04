@@ -3,7 +3,7 @@ import { getSocket } from '../lib/socket';
 
 /**
  * Hook for managing socket connection lifecycle.
- * Connects on mount, joins room, cleans up on unmount.
+ * Joins room immediately and re-joins automatically on reconnect.
  */
 export function useSocket(roomId) {
   const [socketInstance] = useState(() => (typeof window !== 'undefined' ? getSocket() : null));
@@ -13,11 +13,19 @@ export function useSocket(roomId) {
     const socket = getSocket();
     socketRef.current = socket;
 
-    if (roomId) {
-      socket.emit('ROOM_JOIN', { roomId });
+    const joinRoom = () => {
+      if (roomId) {
+        socket.emit('ROOM_JOIN', { roomId });
+      }
+    };
+
+    if (socket.connected) {
+      joinRoom();
     }
+    socket.on('connect', joinRoom);
 
     return () => {
+      socket.off('connect', joinRoom);
       if (roomId) {
         socket.emit('ROOM_LEAVE', { roomId });
       }
@@ -25,19 +33,14 @@ export function useSocket(roomId) {
   }, [roomId]);
 
   const emit = useCallback((event, data) => {
-    if (socketRef.current) {
-      socketRef.current.emit(event, data);
-    }
+    socketRef.current?.emit(event, data);
   }, []);
 
   const on = useCallback((event, handler) => {
-    if (socketRef.current) {
-      socketRef.current.on(event, handler);
-    }
+    const s = socketRef.current;
+    if (s) s.on(event, handler);
     return () => {
-      if (socketRef.current) {
-        socketRef.current.off(event, handler);
-      }
+      s?.off(event, handler);
     };
   }, []);
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { getSocket } from '../lib/socket';
 import api from '../lib/api';
 
@@ -11,10 +11,13 @@ export function useRoom(roomId) {
   const [host, setHost] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const onlineUserIdsRef = useRef(new Set());
 
   // Fetch room data from API
   useEffect(() => {
     if (!roomId) return;
+    let cancelled = false;
+    onlineUserIdsRef.current = new Set();
 
     const fetchRoom = async () => {
       try {
@@ -22,18 +25,31 @@ export function useRoom(roomId) {
         // Try joining the room first
         await api.post(`/rooms/${roomId}/join`);
         const { data } = await api.get(`/rooms/${roomId}`);
+        if (cancelled) return;
         setRoom(data.room);
-        setParticipants(data.participants);
+        setParticipants(
+          (data.participants || []).map((p) => ({
+            ...p,
+            isOnline: onlineUserIdsRef.current.has(p.id),
+          }))
+        );
         setHost(data.host);
         setError(null);
       } catch (err) {
-        setError(err.response?.data?.error || 'Failed to load room');
+        if (!cancelled) {
+          setError(err.response?.data?.error || 'Failed to load room');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchRoom();
+    return () => {
+      cancelled = true;
+    };
   }, [roomId]);
 
   // Listen for real-time participant changes
@@ -41,16 +57,18 @@ export function useRoom(roomId) {
     const socket = getSocket();
 
     const handleUsers = ({ users }) => {
-      setParticipants((prev) => {
+      onlineUserIdsRef.current = new Set(users.map((u) => u.userId));
+      setParticipants((prev) =>
         // Merge socket presence with DB participants
-        return prev.map((p) => ({
+        prev.map((p) => ({
           ...p,
-          isOnline: users.some((u) => u.userId === p.id),
-        }));
-      });
+          isOnline: onlineUserIdsRef.current.has(p.id),
+        }))
+      );
     };
 
     const handleUserJoined = ({ userId, username, avatar_url }) => {
+      onlineUserIdsRef.current.add(userId);
       setParticipants((prev) => {
         if (prev.find((p) => p.id === userId)) {
           return prev.map((p) =>
@@ -62,6 +80,7 @@ export function useRoom(roomId) {
     };
 
     const handleUserLeft = ({ userId }) => {
+      onlineUserIdsRef.current.delete(userId);
       setParticipants((prev) =>
         prev.map((p) =>
           p.id === userId ? { ...p, isOnline: false } : p

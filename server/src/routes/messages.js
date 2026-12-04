@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { queryAll } from '../db/index.js';
+import { queryAll, resolveRoom } from '../db/index.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
@@ -10,7 +10,13 @@ const router = Router();
 router.get('/:id/messages', authenticate, async (req, res) => {
   try {
     const { id } = req.params;
-    const { limit = 50, before } = req.query;
+    const room = await resolveRoom(id);
+    if (!room) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+
+    const limit = Math.max(1, Math.min(200, parseInt(req.query.limit, 10) || 50));
+    const { before } = req.query;
 
     let messages;
 
@@ -23,7 +29,7 @@ router.get('/:id/messages', authenticate, async (req, res) => {
         WHERE m.room_id = ? AND m.created_at < ?
         ORDER BY m.created_at DESC
         LIMIT ?
-      `, [id, before, parseInt(limit)]);
+      `, [room.id, before, limit]);
     } else {
       messages = await queryAll(`
         SELECT m.id, m.message, m.created_at, m.user_id,
@@ -33,7 +39,7 @@ router.get('/:id/messages', authenticate, async (req, res) => {
         WHERE m.room_id = ?
         ORDER BY m.created_at DESC
         LIMIT ?
-      `, [id, parseInt(limit)]);
+      `, [room.id, limit]);
     }
 
     res.json({ messages: messages.reverse() });

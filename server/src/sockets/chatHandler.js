@@ -3,7 +3,7 @@
  * Real-time messaging and typing indicators.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { runSql } from '../db/index.js';
+import { resolveRoom, runSql } from '../db/index.js';
 
 export default function chatHandler(io, socket) {
   /**
@@ -13,13 +13,17 @@ export default function chatHandler(io, socket) {
     if (!message || !message.trim() || !roomId) return;
 
     const user = socket.user;
+    const room = await resolveRoom(roomId);
+    if (!room) return;
+
     const id = uuidv4();
     const created_at = new Date().toISOString();
+    const trimmed = message.trim();
 
-    // Persist to database
+    // Persist using canonical room.id (UUID) to satisfy FOREIGN KEY (room_id) REFERENCES rooms(id)
     try {
       await runSql('INSERT INTO messages (id, room_id, user_id, message, created_at) VALUES (?, ?, ?, ?, ?)', [
-        id, roomId, user.id, message.trim(), created_at,
+        id, room.id, user.id, trimmed, created_at,
       ]);
     } catch (err) {
       console.error('Error saving message:', err);
@@ -28,7 +32,7 @@ export default function chatHandler(io, socket) {
     // Broadcast to entire room (including sender for confirmation)
     io.to(roomId).emit('CHAT_MESSAGE', {
       id,
-      message: message.trim(),
+      message: trimmed,
       user_id: user.id,
       username: user.username,
       avatar_url: user.avatar_url || null,
@@ -40,6 +44,7 @@ export default function chatHandler(io, socket) {
    * USER_TYPING — User is typing indicator.
    */
   socket.on('USER_TYPING', ({ roomId, isTyping }) => {
+    if (!roomId) return;
     socket.to(roomId).emit('USER_TYPING', {
       userId: socket.user.id,
       username: socket.user.username,

@@ -12,6 +12,7 @@ const DB_PATH = path.join(__dirname, '..', '..', 'youmeuss.db');
 let pool = null;
 let sqliteDb = null;
 let isPostgres = false;
+let saveTimer = null;
 
 /**
  * Convert SQLite-style ? placeholders to PostgreSQL $1, $2, ... style.
@@ -86,7 +87,9 @@ export async function initDb() {
   saveDb();
 
   // Auto-save every 30 seconds
-  setInterval(() => saveDb(), 30000);
+  if (!saveTimer) {
+    saveTimer = setInterval(() => saveDb(), 30000);
+  }
 
   isPostgres = false;
   return sqliteDb;
@@ -233,6 +236,10 @@ export async function runSql(sql, params = []) {
  * Close the database connection.
  */
 export function closeDb() {
+  if (saveTimer) {
+    clearInterval(saveTimer);
+    saveTimer = null;
+  }
   if (pool) {
     pool.end();
     pool = null;
@@ -242,6 +249,23 @@ export function closeDb() {
     sqliteDb.close();
     sqliteDb = null;
   }
+}
+
+/**
+ * Resolve a room by UUID `id` or 6-character `room_code`.
+ */
+export async function resolveRoom(idOrCode) {
+  if (!idOrCode) return null;
+  return queryOne('SELECT * FROM rooms WHERE id = ? OR room_code = ?', [idOrCode, idOrCode]);
+}
+
+/**
+ * Resolve any room ID or 6-character code to its canonical room UUID (or fallback to input).
+ */
+export async function resolveCanonicalRoomId(idOrCode) {
+  if (!idOrCode) return null;
+  const room = await resolveRoom(idOrCode);
+  return room?.id || idOrCode;
 }
 
 export function getDb() {

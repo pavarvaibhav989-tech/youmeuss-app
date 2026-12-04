@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { queryOne, queryAll, runSql } from '../db/index.js';
+import { queryOne, queryAll, runSql, resolveRoom } from '../db/index.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
@@ -151,7 +151,7 @@ router.delete('/:id', authenticate, async (req, res) => {
   try {
     const { id } = req.params;
 
-    const room = await queryOne('SELECT * FROM rooms WHERE id = ?', [id]);
+    const room = await resolveRoom(id);
 
     if (!room) {
       return res.status(404).json({ error: 'Room not found' });
@@ -161,7 +161,7 @@ router.delete('/:id', authenticate, async (req, res) => {
       return res.status(403).json({ error: 'Only the host can delete this room' });
     }
 
-    await runSql('DELETE FROM rooms WHERE id = ?', [id]);
+    await runSql('DELETE FROM rooms WHERE id = ?', [room.id]);
 
     res.json({ message: 'Room deleted successfully' });
   } catch (err) {

@@ -1,6 +1,10 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { FilmSlate, WarningCircle } from '@phosphor-icons/react';
 
+const SERVER_URL = (import.meta.env.VITE_API_URL && import.meta.env.VITE_API_URL.trim() !== '')
+  ? import.meta.env.VITE_API_URL.trim().replace(/\/$/, '')
+  : (import.meta.env.PROD ? 'https://youmeuss-app.onrender.com' : 'http://localhost:3001');
+
 // ─── URL helpers ──────────────────────────────────────────────────────────────
 
 /**
@@ -10,28 +14,32 @@ function getYouTubeId(url) {
   if (!url) return null;
   try {
     const u = new URL(url);
-    if (u.hostname === 'youtu.be') return u.pathname.slice(1).split('?')[0];
+    if (u.hostname === 'youtu.be') return u.pathname.slice(1).split('/')[0] || null;
     if (u.hostname.includes('youtube.com')) {
-      return u.searchParams.get('v') || null;
+      const v = u.searchParams.get('v');
+      if (v) return v;
+      const pathMatch = u.pathname.match(/^\/(?:embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
+      if (pathMatch) return pathMatch[1];
     }
   } catch { /* not a URL */ }
   // Also try regex for edge cases
-  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   return m ? m[1] : null;
 }
 
 /**
  * Normalize any video URL to the cleanest form.
- * Strips tracking params from YouTube URLs.
+ * Strips tracking params from YouTube URLs and prefixes relative upload paths.
  */
 function normalizeUrl(url) {
   if (!url || typeof url !== 'string') return null;
-  // Blob URLs from file uploads — pass through as-is
-  if (url.startsWith('blob:')) return url;
-  const ytId = getYouTubeId(url);
-  if (ytId) return `https://www.youtube.com/watch?v=${ytId}`;
   const trimmed = url.trim();
-  return trimmed || null;
+  if (!trimmed) return null;
+  if (trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('/uploads/')) return `${SERVER_URL}${trimmed}`;
+  const ytId = getYouTubeId(trimmed);
+  if (ytId) return `https://www.youtube.com/watch?v=${ytId}`;
+  return trimmed;
 }
 
 // ─── YouTube IFrame Player API (singleton loader) ─────────────────────────────
@@ -88,16 +96,23 @@ function SyncBadge() {
 /**
  * YouTube player using the official IFrame Player API.
  */
-function YouTubeEmbed({ ytId, isPlaying, currentTime, isSyncing, isHost, onPlay, onPause }) {
+function YouTubeEmbed({ ytId, isPlaying, currentTime, isSyncing, isHost, onPlay, onPause, onSeek }) {
   const wrapperRef = useRef(null);
   const playerRef  = useRef(null);
 
-  const isHostRef  = useRef(isHost);
-  const onPlayRef  = useRef(onPlay);
-  const onPauseRef = useRef(onPause);
-  useEffect(() => { isHostRef.current  = isHost;  }, [isHost]);
-  useEffect(() => { onPlayRef.current  = onPlay;  }, [onPlay]);
-  useEffect(() => { onPauseRef.current = onPause; }, [onPause]);
+  const isHostRef      = useRef(isHost);
+  const isPlayingRef   = useRef(isPlaying);
+  const currentTimeRef = useRef(currentTime);
+  const onPlayRef      = useRef(onPlay);
+  const onPauseRef     = useRef(onPause);
+  const onSeekRef      = useRef(onSeek);
+  const lastYtTimeRef  = useRef(0);
+  useEffect(() => { isHostRef.current      = isHost;      }, [isHost]);
+  useEffect(() => { isPlayingRef.current   = isPlaying;   }, [isPlaying]);
+  useEffect(() => { currentTimeRef.current = currentTime; }, [currentTime]);
+  useEffect(() => { onPlayRef.current      = onPlay;      }, [onPlay]);
+  useEffect(() => { onPauseRef.current     = onPause;     }, [onPause]);
+  useEffect(() => { onSeekRef.current      = onSeek;      }, [onSeek]);
 
   useEffect(() => {
     if (!wrapperRef.current) return;
@@ -107,6 +122,7 @@ function YouTubeEmbed({ ytId, isPlaying, currentTime, isSyncing, isHost, onPlay,
     wrapperRef.current.appendChild(mount);
 
     let player;
+    let pollTimer;
 
     loadYTApi().then(() => {
       if (!wrapperRef.current) return;
@@ -119,14 +135,34 @@ function YouTubeEmbed({ ytId, isPlaying, currentTime, isSyncing, isHost, onPlay,
         events: {
           onReady() {
             playerRef.current = player;
+            const initialTime = currentTimeRef.current;
+            if (initialTime != null && initialTime > 0) {
+              try {
+                player.seekTo(initialTime, true);
+                lastYtTimeRef.current = initialTime;
+              } catch { /* ignore */ }
+            }
+            if (!isHostRef.current && isPlayingRef.current) {
+              try { player.playVideo(); } catch { /* ignore */ }
+            }
+            pollTimer = setInterval(() => {
+              if (!isHostRef.current || !playerRef.current?.getCurrentTime) return;
+              const nowT = playerRef.current.getCurrentTime();
+              if (Math.abs(nowT - lastYtTimeRef.current) > 2.5) {
+                onSeekRef.current?.(nowT);
+              }
+              lastYtTimeRef.current = nowT;
+            }, 750);
           },
           onStateChange({ data }) {
             if (!isHostRef.current || !playerRef.current) return;
             const YT = window.YT;
+            const nowT = playerRef.current.getCurrentTime();
+            lastYtTimeRef.current = nowT;
             if (data === YT.PlayerState.PLAYING) {
-              onPlayRef.current?.(playerRef.current.getCurrentTime());
+              onPlayRef.current?.(nowT);
             } else if (data === YT.PlayerState.PAUSED) {
-              onPauseRef.current?.(playerRef.current.getCurrentTime());
+              onPauseRef.current?.(nowT);
             }
           },
         },
@@ -134,6 +170,7 @@ function YouTubeEmbed({ ytId, isPlaying, currentTime, isSyncing, isHost, onPlay,
     });
 
     return () => {
+      clearInterval(pollTimer);
       playerRef.current = null;
       try { player?.destroy?.(); } catch { /* ignore */ }
     };
@@ -255,7 +292,7 @@ function FileVideoPlayer({ cleanUrl, isPlaying, currentTime, isSyncing, isHost, 
 /**
  * Native HTML5 <video> player for blob URLs from file uploads.
  */
-function NativeVideoPlayer({ src, isSyncing }) {
+function NativeVideoPlayer({ src, isPlaying, currentTime, isSyncing, isHost, onPlay, onPause, onSeek }) {
   const videoRef = useRef(null);
   const [prevSrc, setPrevSrc] = useState(src);
   const [error, setError] = useState(false);
@@ -264,6 +301,18 @@ function NativeVideoPlayer({ src, isSyncing }) {
     setPrevSrc(src);
     setError(false);
   }
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (isSyncing && typeof currentTime === 'number' && Math.abs(v.currentTime - currentTime) > 1.5) {
+      v.currentTime = currentTime;
+    }
+    if (!isHost || isSyncing) {
+      if (isPlaying && v.paused) v.play().catch(() => {});
+      else if (!isPlaying && !v.paused) v.pause();
+    }
+  }, [isPlaying, currentTime, isSyncing, isHost]);
 
   if (error) {
     return (
@@ -302,6 +351,9 @@ function NativeVideoPlayer({ src, isSyncing }) {
         src={src}
         controls
         playsInline
+        onPlay={() => { if (isHost) onPlay?.(videoRef.current?.currentTime || 0); }}
+        onPause={() => { if (isHost) onPause?.(videoRef.current?.currentTime || 0); }}
+        onSeeked={() => { if (isHost) onSeek?.(videoRef.current?.currentTime || 0); }}
         onError={() => setError(true)}
         style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'contain' }}
       />
@@ -405,13 +457,25 @@ export default function VideoPlayer({
         isHost={isHost}
         onPlay={onPlay}
         onPause={onPause}
+        onSeek={onSeek}
       />
     );
   }
 
   // ── Blob URL (local file upload) → use native <video> element ──────────────
   if (isBlob) {
-    return <NativeVideoPlayer src={cleanUrl} isSyncing={isSyncing} />;
+    return (
+      <NativeVideoPlayer
+        src={cleanUrl}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        isSyncing={isSyncing}
+        isHost={isHost}
+        onPlay={onPlay}
+        onPause={onPause}
+        onSeek={onSeek}
+      />
+    );
   }
 
   // ── Remote video URL → use ReactPlayer ─────────────────────────────────────
