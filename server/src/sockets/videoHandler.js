@@ -39,8 +39,8 @@ export default function videoHandler(io, socket) {
       hostId: socket.user.id,
     });
 
-    socket.to(roomId).emit('VIDEO_LOAD', { videoUrl });
-    console.log(`🎬 Video loaded in room ${roomId}: ${videoUrl}`);
+    socket.to(key).emit('VIDEO_LOAD', { videoUrl });
+    console.log(`🎬 Video loaded in room ${key}: ${videoUrl}`);
   });
 
   /**
@@ -59,7 +59,7 @@ export default function videoHandler(io, socket) {
       state.lastUpdate = Date.now();
     }
 
-    socket.to(roomId).emit('VIDEO_PLAY', { currentTime: time });
+    socket.to(key).emit('VIDEO_PLAY', { currentTime: time });
   });
 
   /**
@@ -78,7 +78,7 @@ export default function videoHandler(io, socket) {
       state.lastUpdate = Date.now();
     }
 
-    socket.to(roomId).emit('VIDEO_PAUSE', { currentTime: time });
+    socket.to(key).emit('VIDEO_PAUSE', { currentTime: time });
   });
 
   /**
@@ -96,7 +96,7 @@ export default function videoHandler(io, socket) {
       state.lastUpdate = Date.now();
     }
 
-    socket.to(roomId).emit('VIDEO_SEEK', { currentTime: time });
+    socket.to(key).emit('VIDEO_SEEK', { currentTime: time });
   });
 
   /**

@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../components/Toast';
+import api from '../lib/api';
 import { useSocket } from '../hooks/useSocket';
 import { useRoom } from '../hooks/useRoom';
 import { useVideoSync } from '../hooks/useVideoSync';
@@ -15,18 +17,21 @@ import InviteModal from '../components/InviteModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Navbar from '../components/Navbar';
 import ErrorBoundary from '../components/ErrorBoundary';
-import { Chat, Users, VideoCamera, UserPlus, HourglassMedium, Link, FilmSlate } from '@phosphor-icons/react';
+import { Chat, Users, VideoCamera, UserPlus, HourglassMedium, Link, FilmSlate, Trash } from '@phosphor-icons/react';
 
 export default function RoomPage() {
   const { roomId } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
+  const { addToast } = useToast();
   const [showInvite, setShowInvite] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingRoom, setDeletingRoom] = useState(false);
   const urlInputRef = useRef(null);
   const [sidebarTab, setSidebarTab] = useState('chat');
 
-  useSocket(roomId);
-
   const { room, participants, host, loading, error } = useRoom(roomId);
+  useSocket(roomId);
   const isHost = host?.id === user?.id;
 
   const {
@@ -52,6 +57,24 @@ export default function RoomPage() {
   };
 
   const handleVideoUploaded = (url) => loadVideo(url);
+
+  const handleDeleteRoom = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setDeletingRoom(true);
+    try {
+      await api.delete(`/rooms/${room?.room_code || roomId}`);
+      addToast('Room deleted', 'success');
+      navigate('/');
+    } catch (err) {
+      addToast(err.response?.data?.error || 'Failed to delete room', 'error');
+      setConfirmDelete(false);
+    } finally {
+      setDeletingRoom(false);
+    }
+  };
 
   useEffect(() => {
     window.__loadVideo = loadVideo;
@@ -131,15 +154,38 @@ export default function RoomPage() {
             </div>
           </div>
 
-          {/* Right: invite */}
-          <button
-            onClick={() => setShowInvite(true)}
-            className="btn-ghost"
-            style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem', gap: '0.35rem', height: '32px' }}
-          >
-            <UserPlus size={13} weight="bold" />
-            Invite
-          </button>
+          {/* Right: invite + host delete */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {isHost && (
+              <button
+                onClick={handleDeleteRoom}
+                onMouseLeave={() => setConfirmDelete(false)}
+                disabled={deletingRoom}
+                className="btn-ghost"
+                title={confirmDelete ? 'Click again to permanently delete this room' : 'Delete room'}
+                aria-label={confirmDelete ? 'Confirm delete room' : 'Delete room'}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  fontSize: '0.78rem',
+                  gap: '0.35rem',
+                  height: '32px',
+                  color: confirmDelete ? 'var(--color-rose-400)' : 'var(--color-text-muted)',
+                  borderColor: confirmDelete ? 'color-mix(in srgb, var(--color-rose-500) 40%, transparent)' : undefined,
+                }}
+              >
+                <Trash size={13} weight={confirmDelete ? 'fill' : 'regular'} />
+                {deletingRoom ? 'Deleting…' : confirmDelete ? 'Confirm?' : 'Delete'}
+              </button>
+            )}
+            <button
+              onClick={() => setShowInvite(true)}
+              className="btn-ghost"
+              style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem', gap: '0.35rem', height: '32px' }}
+            >
+              <UserPlus size={13} weight="bold" />
+              Invite
+            </button>
+          </div>
         </div>
       </div>
 
@@ -173,6 +219,8 @@ export default function RoomPage() {
                     }}
                   />
                   <input
+                    id="video-url-input"
+                    name="videoUrl"
                     ref={urlInputRef}
                     type="text"
                     defaultValue=""

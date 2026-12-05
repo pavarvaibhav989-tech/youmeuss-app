@@ -23,16 +23,17 @@ function generateRoomCode() {
 router.get('/', authenticate, async (req, res) => {
   try {
     const rooms = await queryAll(`
-      SELECT DISTINCT
+      SELECT
         r.id, r.room_code, r.host_user_id, r.status, r.created_at,
         h.username AS host_username,
         (SELECT COUNT(*) FROM participants p2 WHERE p2.room_id = r.id) AS participant_count,
         (SELECT MAX(m.created_at) FROM messages m WHERE m.room_id = r.id) AS last_message_at
       FROM rooms r
-      JOIN participants p ON p.room_id = r.id
       JOIN users h ON h.id = r.host_user_id
-      WHERE p.user_id = ?
-      ORDER BY COALESCE(last_message_at, r.created_at) DESC
+      WHERE EXISTS (
+        SELECT 1 FROM participants p WHERE p.room_id = r.id AND p.user_id = ?
+      )
+      ORDER BY COALESCE((SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.room_id = r.id), r.created_at) DESC
       LIMIT 20
     `, [req.user.id]);
 

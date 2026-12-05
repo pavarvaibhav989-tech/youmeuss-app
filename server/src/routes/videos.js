@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { queryOne, runSql } from '../db/index.js';
+import { queryOne, runSql, resolveCanonicalRoomId } from '../db/index.js';
 import { authenticate } from '../middleware/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -116,19 +116,20 @@ router.post('/upload', authenticate, (req, res) => {
         return res.status(400).json({ error: 'Room ID is required' });
       }
 
+      const canonicalRoomId = await resolveCanonicalRoomId(roomId);
       const id = uuidv4();
       const storage_url = getVideoUrl(req, req.file);
 
       await runSql(
         'INSERT INTO videos (id, room_id, uploaded_by, storage_url, original_name) VALUES (?, ?, ?, ?, ?)',
-        [id, roomId, req.user.id, storage_url, req.file.originalname]
+        [id, canonicalRoomId, req.user.id, storage_url, req.file.originalname]
       );
 
       const video = await queryOne('SELECT * FROM videos WHERE id = ?', [id]);
 
       console.log(`📹 Video uploaded: ${req.file.originalname} → ${storage_url}`);
       res.status(201).json({
-        video: video || { id, room_id: roomId, storage_url, original_name: req.file.originalname },
+        video: video || { id, room_id: canonicalRoomId, storage_url, original_name: req.file.originalname },
         storage_url,
       });
     } catch (err) {

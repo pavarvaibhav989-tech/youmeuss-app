@@ -58,13 +58,23 @@ export function useRoom(roomId) {
 
     const handleUsers = ({ users }) => {
       onlineUserIdsRef.current = new Set(users.map((u) => u.userId));
-      setParticipants((prev) =>
-        // Merge socket presence with DB participants
-        prev.map((p) => ({
+      setParticipants((prev) => {
+        if (prev.length === 0) return prev;
+        const updated = prev.map((p) => ({
           ...p,
           isOnline: onlineUserIdsRef.current.has(p.id),
-        }))
-      );
+        }));
+        const knownIds = new Set(updated.map((p) => p.id));
+        const extraOnline = users
+          .filter((u) => !knownIds.has(u.userId))
+          .map((u) => ({
+            id: u.userId,
+            username: u.username,
+            avatar_url: u.avatar_url || null,
+            isOnline: true,
+          }));
+        return extraOnline.length > 0 ? [...updated, ...extraOnline] : updated;
+      });
     };
 
     const handleUserJoined = ({ userId, username, avatar_url }) => {

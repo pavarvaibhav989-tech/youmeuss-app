@@ -17,6 +17,7 @@ import {
   FilmSlate,
   SpeakerHigh,
   Smiley,
+  Trash,
 } from '@phosphor-icons/react';
 
 const ParticleBackground = lazy(() => import('./components/ParticleBackground'));
@@ -57,7 +58,7 @@ export default function App() {
   const [roomCode, setRoomCode]   = useState('');
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [myRooms, setMyRooms]     = useState([]);
-  const { isAuthenticated }       = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const { addToast }              = useToast();
   const navigate                  = useNavigate();
 
@@ -94,6 +95,17 @@ export default function App() {
       return;
     }
     if (roomCode.trim()) navigate(`/room/${roomCode.trim()}`);
+  };
+
+  const handleDeleteRecentRoom = async (e, room) => {
+    e.stopPropagation();
+    try {
+      await api.delete(`/rooms/${room.room_code}`);
+      setMyRooms((prev) => prev.filter((r) => r.id !== room.id));
+      addToast('Room deleted', 'success');
+    } catch (err) {
+      addToast(err.response?.data?.error || 'Failed to delete room', 'error');
+    }
   };
 
   return (
@@ -355,9 +367,17 @@ export default function App() {
               }}
             >
               {myRooms.slice(0, 6).map((room) => (
-                <button
+                <div
                   key={room.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => navigate(`/room/${room.room_code}`)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigate(`/room/${room.room_code}`);
+                    }
+                  }}
                   className="card-surface"
                   style={{
                     borderRadius: 'var(--radius-lg)',
@@ -378,11 +398,25 @@ export default function App() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                     <span className="room-code">{room.room_code}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                      <Users size={11} color="var(--color-text-muted)" />
-                      <span style={{ fontSize: '0.6875rem', color: 'var(--color-text-muted)' }}>
-                        {room.participant_count}
-                      </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <Users size={11} color="var(--color-text-muted)" />
+                        <span style={{ fontSize: '0.6875rem', color: 'var(--color-text-muted)' }}>
+                          {room.participant_count}
+                        </span>
+                      </div>
+                      {room.host_user_id === user?.id && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteRecentRoom(e, room)}
+                          aria-label={`Delete room ${room.room_code}`}
+                          title="Delete room"
+                          className="btn-icon"
+                          style={{ width: '24px', height: '24px', padding: 0, borderRadius: '6px' }}
+                        >
+                          <Trash size={12} />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', lineHeight: 1.4 }}>
@@ -394,7 +428,7 @@ export default function App() {
                       ? new Date(room.last_message_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
                       : new Date(room.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                   </p>
-                </button>
+                </div>
               ))}
             </div>
           </section>

@@ -220,6 +220,8 @@ export default function ChatPanel({ messages, typingUsers, onSendMessage, onTypi
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <input
+            id="chat-message-input"
+            name="message"
             ref={inputRef}
             type="text"
             value={input}

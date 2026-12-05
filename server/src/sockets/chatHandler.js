@@ -3,14 +3,14 @@
  * Real-time messaging and typing indicators.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { resolveRoom, runSql } from '../db/index.js';
+import { resolveRoom, resolveCanonicalRoomId, runSql } from '../db/index.js';
 
 export default function chatHandler(io, socket) {
   /**
    * CHAT_MESSAGE — User sends a chat message.
    */
   socket.on('CHAT_MESSAGE', async ({ roomId, message }) => {
-    if (!message || !message.trim() || !roomId) return;
+    if (!message || !message.trim() || !roomId || !socket.user) return;
 
     const user = socket.user;
     const room = await resolveRoom(roomId);
@@ -29,8 +29,8 @@ export default function chatHandler(io, socket) {
       console.error('Error saving message:', err);
     }
 
-    // Broadcast to entire room (including sender for confirmation)
-    io.to(roomId).emit('CHAT_MESSAGE', {
+    // Broadcast to canonical room UUID channel (matching roomHandler's socket.join(canonicalId))
+    io.to(room.id).emit('CHAT_MESSAGE', {
       id,
       message: trimmed,
       user_id: user.id,
@@ -43,9 +43,11 @@ export default function chatHandler(io, socket) {
   /**
    * USER_TYPING — User is typing indicator.
    */
-  socket.on('USER_TYPING', ({ roomId, isTyping }) => {
-    if (!roomId) return;
-    socket.to(roomId).emit('USER_TYPING', {
+  socket.on('USER_TYPING', async ({ roomId, isTyping }) => {
+    if (!roomId || !socket.user) return;
+    const channelId = socket.roomId || await resolveCanonicalRoomId(roomId);
+    if (!channelId) return;
+    socket.to(channelId).emit('USER_TYPING', {
       userId: socket.user.id,
       username: socket.user.username,
       isTyping,
